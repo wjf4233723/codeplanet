@@ -197,6 +197,7 @@ body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:var(--
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
 <script>
@@ -1313,24 +1314,30 @@ const NetworkSync = {
   token: localStorage.getItem('oj_sync_token') || '',
 
   async testConnection(url) {
-    try {
+    const baseUrl = url.replace(/\/$/, '');
+    if (window.location.protocol === 'https:' && baseUrl.startsWith('http:')) {
+      return { ok: false, reason: 'mixed_content' };
+    }
+    const tryFetch = async (path) => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(url.replace(/\/$/, '') + '/api/health', {
-        method: 'GET', signal: controller.signal, mode: 'cors'
-      });
-      clearTimeout(timeout); return res.ok;
-    } catch(e) {
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        const res = await fetch(url.replace(/\/$/, '') + '/api/sync?token=test', {
+        const res = await fetch(baseUrl + path, {
           method: 'GET', signal: controller.signal, mode: 'cors'
         });
+        return { ok: res.ok, status: res.status };
+      } catch (e) {
+        if (e.name === 'AbortError') return { ok: false, reason: 'timeout' };
+        return { ok: false, reason: 'network_or_cors' };
+      } finally {
         clearTimeout(timeout);
-        return res.ok || res.status === 401 || res.status === 403;
-      } catch(e2) { return false; }
-    }
+      }
+    };
+    let r = await tryFetch('/api/health');
+    if (r.ok) return { ok: true };
+    r = await tryFetch('/api/sync?token=test');
+    if (r.ok || r.status === 401 || r.status === 403) return { ok: true };
+    return { ok: false, reason: r.reason || 'no_response' };
   },
 
   async pushData() {
@@ -1354,7 +1361,7 @@ const NetworkSync = {
     if (!this.serverUrl) return false;
     try {
       const res = await fetch(this.serverUrl.replace(/\/$/, '') + '/api/sync?token=' + encodeURIComponent(this.token), {
-        method: 'GET', headers: { 'Accept': 'application/json' }
+        method: 'GET', headers: { 'Accept': 'application/json' }, mode: 'cors'
       });
       if (res.ok) {
         const json = await res.json();
@@ -2271,7 +2278,7 @@ const UI = {
           <div class="card-header"><div class="card-title">⚙️ 服务器配置</div></div>
           <div class="form-group2">
             <label>后端服务器地址</label>
-            <input type="text" class="form-control2" id="network-server-url" value="${serverUrl}" placeholder="如: https://your-server.com/api">
+            <input type="text" class="form-control2" id="network-server-url" value="${serverUrl}" placeholder="如: https://your-server.com">
             <div style="font-size:12px;color:var(--text2);margin-top:6px">输入你的同步服务器地址，留空则仅使用本地存储</div>
           </div>
           <div class="form-group2">
@@ -3070,9 +3077,18 @@ const App = {
     if (!url) { resultDiv.innerHTML = '<span style="color:var(--accent)">请先输入服务器地址</span>'; return; }
     resultDiv.innerHTML = '<span style="color:var(--info)">正在测试连接...</span>';
     try {
-      const ok = await NetworkSync.testConnection(url);
-      if (ok) { resultDiv.innerHTML = '<span style="color:var(--ok)">✅ 连接成功！服务器响应正常</span>'; }
-      else { resultDiv.innerHTML = '<span style="color:var(--accent)">❌ 连接失败：服务器无响应或 CORS 限制</span>'; }
+      const result = await NetworkSync.testConnection(url);
+      if (result.ok) {
+        resultDiv.innerHTML = '<span style="color:var(--ok)">✅ 连接成功！服务器响应正常</span>';
+      } else if (result.reason === 'mixed_content') {
+        resultDiv.innerHTML = '<span style="color:var(--accent)">❌ 协议冲突：当前页面是 HTTPS，无法访问 HTTP 服务器。请将后端也配置为 HTTPS。</span>';
+      } else if (result.reason === 'timeout') {
+        resultDiv.innerHTML = '<span style="color:var(--accent)">❌ 连接超时：服务器无响应，请检查地址和端口。</span>';
+      } else if (result.reason === 'network_or_cors') {
+        resultDiv.innerHTML = '<span style="color:var(--accent)">❌ CORS 限制或网络错误：服务器未开启 CORS，或地址不可达。</span>';
+      } else {
+        resultDiv.innerHTML = '<span style="color:var(--accent)">❌ 连接失败：服务器未实现 /api/health 或 /api/sync 接口。</span>';
+      }
     } catch(e) { resultDiv.innerHTML = '<span style="color:var(--accent)">❌ 连接异常: ' + (e.message || '未知错误') + '</span>'; }
   },
 
