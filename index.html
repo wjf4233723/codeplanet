@@ -1174,7 +1174,8 @@ const Auth = {
           }
         } catch(e) { console.warn('[Auth] 在线登录尝试失败，使用本地数据:', e); }
       }
-
+      NetworkSync.onlineMode = true;
+      NetworkSync.serverUrl = 'http://124.223.195.134:3000';
       this.currentUser = user;
       this.setSession({ userId: user.id, username: user.username, role: user.role, loginAt: Date.now() });
       try {
